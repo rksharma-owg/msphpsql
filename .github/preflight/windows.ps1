@@ -98,12 +98,21 @@ foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
 [Environment]::SetEnvironmentVariable('MSSQL_PASSWORD', $null, 'Process')
 $env:MSSQL_DATABASE_NAME = 'pdo_sqlsrv_testdb'
 
+# The cursor regression is a contribution test, so run a temporary copy against
+# the baseline and require the original exception before running the upstream suites.
+$regression = 'pdo_prepare_cursor_option_order.phpt'
+$regressionPath = "test/functional/pdo_sqlsrv/$regression"
+git show "$($env:PATCH):$regressionPath" | Set-Content $regressionPath
 Push-Location test/functional/pdo_sqlsrv
 $env:REPORT_EXIT_STATUS = '1'
-& $php run-tests.php -P --no-color --show-diff pdo_prepare_cursor_option_order.phpt pdo_prepare_invalid_cursor.phpt pdo_prepare_invalid_scrollable_cursor.phpt | Tee-Object ../cursor-regression.log
-if (-not (Select-String '(?:^|\r)PASS .*pdo_prepare_cursor_option_order\.phpt\]' ../cursor-regression.log)) {
-    throw 'Cursor regression did not execute successfully'
+$PSNativeCommandUseErrorActionPreference = $false
+& $php run-tests.php -P --no-color --show-diff $regression | Tee-Object ../cursor-baseline-regression.log
+$baselineExit = $LASTEXITCODE
+$PSNativeCommandUseErrorActionPreference = $true
+if ($baselineExit -ne 1 -or -not (Select-String 'SQLSTATE\[IMSSP\].*PDO::SQLSRV_ATTR_CURSOR_SCROLL_TYPE' ../cursor-baseline-regression.log)) {
+    throw 'Baseline did not fail with the cursor-order exception'
 }
+Remove-Item $regression
 Remove-Item Env:REPORT_EXIT_STATUS
 Pop-Location
 choco install opencppcoverage -y
