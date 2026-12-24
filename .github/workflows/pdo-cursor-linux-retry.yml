@@ -1,4 +1,4 @@
-name: PDO cursor Linux preflight
+name: PDO cursor Linux resiliency comparison
 on:
   push:
     branches: [ci/pdo-cursor-option-order-065462f6-linux]
