@@ -1,8 +1,8 @@
-name: PDO cursor macOS ARM focused check
+name: PDO cursor macOS Intel focused check
 on:
   push:
-    branches: [ci/pdo-cursor-option-order-065462f6-macos-arm]
-    paths: ['.github/workflows/pdo-cursor-macos-arm.yml']
+    branches: [ci/pdo-cursor-option-order-065462f6-macos-smoke]
+    paths: ['.github/workflows/pdo-cursor-macos-smoke.yml']
 permissions:
   contents: read
 env:
@@ -10,7 +10,7 @@ env:
   BASE: 6ae3d85f908c1adeec2e7bd0b8c08872240edea0
 jobs:
   native-macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -65,11 +65,11 @@ jobs:
           export MSSQL_USER=test MSSQL_PASSWORD=test MSSQL_DATABASE_NAME=master
           export MSSQL_DRIVER_NAME='ODBC Driver 18 for SQL Server' REPORT_EXIT_STATUS=1
           cd test/functional/pdo_sqlsrv
-          php run-tests.php -P -d variables_order=EGPCS -d "extension=$root/source/pdo_sqlsrv/modules/pdo_sqlsrv.so"             --no-color --show-diff pdo_prepare_cursor_option_order.phpt pdo_prepare_invalid_cursor.phpt             pdo_prepare_invalid_scrollable_cursor.phpt | tr '\r' '\n' | tee ../cursor-macos-arm.log
-          grep -E 'Tests passed[[:space:]]*:[[:space:]]*3 ' ../cursor-macos-arm.log
+          php run-tests.php -P -d variables_order=EGPCS -d "extension=$root/source/pdo_sqlsrv/modules/pdo_sqlsrv.so"             --no-color --show-diff pdo_prepare_cursor_option_order.phpt pdo_prepare_invalid_cursor.phpt             pdo_prepare_invalid_scrollable_cursor.phpt | tr '\r' '\n' | tee ../cursor-macos-intel.log
+          grep -E 'Tests passed[[:space:]]*:[[:space:]]*3 ' ../cursor-macos-intel.log
       - if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
-          name: macos-arm-cursor-log
-          path: test/functional/cursor-macos-arm.log
+          name: macos-intel-cursor-log
+          path: test/functional/cursor-macos-intel.log
           if-no-files-found: warn
