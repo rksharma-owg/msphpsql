@@ -131,24 +131,28 @@ export MSSQL_DATABASE_NAME=pdo_sqlsrv_testdb
   REPORT_EXIT_STATUS=1 php run-tests.php -P --no-color --show-diff     pdo_prepare_cursor_option_order.phpt | tr '\r' '\n' | tee ../cursor-regression.log
   grep -E '^PASS .*pdo_prepare_cursor_option_order\.phpt\]' ../cursor-regression.log
 )
-suite_errors=0
-for driver in sqlsrv pdo_sqlsrv; do
-  export MSSQL_DATABASE_NAME="${driver}_testdb"
-  (
-    cd "$root/test/functional/$driver"
-    # Inspect the completed PHPT summary and retry remaining failures before setting the result.
-    (set +o pipefail; php run-tests.php -P *.phpt --no-color --show-diff --set-timeout 600 2>&1 | tee "../$driver.log") || exit 1
-    python3 "$root/test/tools/retry_failed_tests.py" --log "../$driver.log" --       php run-tests.php -P --no-color --show-diff --set-timeout 600 || exit 1
-    if find . -name '*.diff' -print -quit | grep -q .; then exit 1; fi
-  ) || suite_errors=1
+# Recheck the only failing functional test against the exact patch and parent.
+control_dir="$RUNNER_TEMP/baseline-build"
+mkdir -p "$control_dir"
+git archive "$BASE" source/pdo_sqlsrv source/shared | tar -x -C "$control_dir"
+cp -r "$control_dir/source/shared" "$control_dir/source/pdo_sqlsrv/"
+(
+  cd "$control_dir/source/pdo_sqlsrv"
+  phpize
+  ./configure --with-pdo_sqlsrv
+  make -j4
+)
+control_ini="$RUNNER_TEMP/baseline-ini"
+mkdir -p "$control_ini"
+sed "s|$root/source/pdo_sqlsrv/modules/pdo_sqlsrv.so|$control_dir/source/pdo_sqlsrv/modules/pdo_sqlsrv.so|"   "$ini_dir/99-msphpsql.ini" > "$control_ini/99-msphpsql.ini"
+cd "$root/test/functional/pdo_sqlsrv"
+status=0
+for variant in patch baseline; do
+  php_ini="$ini_dir"
+  if [[ "$variant" == baseline ]]; then php_ini="$control_ini"; fi
+  result=0
+  PHP_INI_SCAN_DIR=":$php_ini" REPORT_EXIT_STATUS=1     php run-tests.php -P --no-color --show-diff --set-timeout 120 pdo_connection_resiliency.phpt     | tr '\r' '\n' | tee "../resiliency-$variant.log" || result=$?
+  printf '%s resiliency exit=%d\n' "$variant" "$result"
+  if [[ "$variant" == patch ]]; then status="$result"; fi
 done
-if [[ "$RUNNER_OS" == Linux ]]; then
-  python3 -m venv "$RUNNER_TEMP/coverage-venv"
-  "$RUNNER_TEMP/coverage-venv/bin/pip" install gcovr
-  (
-    cd source
-    "$RUNNER_TEMP/coverage-venv/bin/gcovr" --root . --filter 'sqlsrv/' --filter 'pdo_sqlsrv/' --filter 'shared/'       --exclude '.*test/.*' --exclude '.*localization.*' --exclude '.*globalization.*' --cobertura -o "$root/coverage.xml"
-  )
-  test -s coverage.xml
-fi
-exit "$suite_errors"
+exit "$status"

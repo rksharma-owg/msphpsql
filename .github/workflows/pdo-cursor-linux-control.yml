@@ -1,0 +1,27 @@
+name: PDO cursor Linux baseline control
+on:
+  push:
+    branches: [ci/pdo-cursor-c1531e70-linux-control]
+    paths: ['.github/workflows/pdo-cursor-linux-control.yml', '.github/preflight/**']
+permissions:
+  contents: read
+env:
+  PATCH: 5fd8e459960b6fd0588ff55eafdcd28f8e10768d
+  BASE: c1531e709496196232dd1e0da4dca1f8b6887806
+jobs:
+  baseline-control:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .github/preflight/checkout.sh "$PATCH"
+      - run: bash "$RUNNER_TEMP/preflight-control/unix.sh"
+      - if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: linux-baseline-comparison
+          path: test/functional/*.log
+          if-no-files-found: warn
