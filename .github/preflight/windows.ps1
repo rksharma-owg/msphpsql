@@ -19,13 +19,8 @@ Expand-Archive $zip $phpDir
 $env:Path = "$phpDir;$env:Path"
 $php = Join-Path $phpDir 'php.exe'
 & $php -v
-$msi = Join-Path $env:RUNNER_TEMP 'msodbcsql.msi'
-if (-not (Get-OdbcDriver -Platform '64-bit' | Where-Object Name -eq 'ODBC Driver 18 for SQL Server')) {
-    Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2345415' -OutFile $msi
-    $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @(
-        '/i', ('"{0}"' -f $msi), '/quiet', '/norestart', 'IACCEPTMSODBCSQLLICENSETERMS=YES', 'ADDLOCAL=ALL'
-    )
-    if ($install.ExitCode -notin 0,3010) { throw "ODBC install failed ($($install.ExitCode))" }
+if (-not (Get-OdbcDriver -Name 'ODBC Driver 18 for SQL Server' -Platform '64-bit')) {
+    throw 'The Windows runner must provide ODBC Driver 18 for SQL Server'
 }
 Get-OdbcDriver -Name 'ODBC Driver 18 for SQL Server' -Platform '64-bit'
 python test/tools/test_retry_failed_tests.py
@@ -63,9 +58,36 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
         Start-Sleep -Seconds 5
     }
 }
-# LocalDB supports Windows integrated authentication on this runner.
-# Load the same SQL and BCP fixtures as the upstream setup helper.
+# Match upstream: enable SQL authentication on this disposable LocalDB instance.
+$sqlPassword = 'Aa1-' + [guid]::NewGuid().ToString('N')
+Write-Host "::add-mask::$sqlPassword"
+$server = $env:MSSQL_SERVER
+sqlcmd -S $server -E -C -b -d master -Q "ALTER LOGIN sa WITH PASSWORD = N'$sqlPassword'; ALTER LOGIN sa ENABLE;"
+sqlcmd -S $server -E -C -b -d master -Q "EXEC xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2"
+sqllocaldb stop $instance
+sqllocaldb start $instance
+$env:SQLCMDPASSWORD = $sqlPassword
+for ($attempt = 1; $attempt -le 6; $attempt++) {
+    try {
+        sqlcmd -S $server -U sa -C -b -l 5 -Q 'SELECT @@VERSION;'
+        break
+    } catch {
+        if ($attempt -eq 6) { throw 'SQL authentication could not be verified' }
+        Start-Sleep -Seconds 5
+    }
+}
+Remove-Item Env:SQLCMDPASSWORD
+
+# Load the upstream SQL, BCP, and Always Encrypted fixtures.
 Push-Location test/functional/setup
+foreach ($fixture in 'PHPcert.pfx','AEV2Cert.pfx') {
+    Import-PfxCertificate -FilePath (Join-Path (Get-Location) $fixture) -CertStoreLocation Cert:\CurrentUser\My | Out-Null
+}
+foreach ($thumbprint in '237F94738E7F5214D8588006C2269DBC6B370816','FADD52207E002EDDEE832B12E281EA280F2EFBCB') {
+    if (-not (Get-Item "Cert:\CurrentUser\My\$thumbprint").HasPrivateKey) {
+        throw 'An upstream test certificate did not import with its private key'
+    }
+}
 $bcpOptions = @()
 if ((bcp -v | Out-String) -match 'Version:\s*(\d+)' -and [int]$Matches[1] -ge 18) {
     $bcpOptions = @('-Yo', '-u')
@@ -73,29 +95,27 @@ if ((bcp -v | Out-String) -match 'Version:\s*(\d+)' -and [int]$Matches[1] -ge 18
 foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     $db = "${driver}_testdb"
     (Get-Content create_db.sql -Raw).Replace('TEST_DB', $db) |
-        sqlcmd -S $env:MSSQL_SERVER -E -C -b -d master
-    foreach ($fixture in 'test_types.sql','168256.sql','cd_info.sql','tracks.sql') {
-        sqlcmd -S $env:MSSQL_SERVER -E -C -b -I -d $db -i $fixture
+        sqlcmd -S $server -E -C -b -d master
+    foreach ($fixture in 'test_types.sql','168256.sql','cd_info.sql','tracks.sql','ae_keys.sql') {
+        sqlcmd -S $server -E -C -b -I -d $db -i $fixture
     }
     foreach ($pair in @(@('cd_info','cd_info'),@('tracks','tracks'),@('test_streamable_types','test_streamable_types'),@('159137','xml'),@('168256','168256'))) {
-        bcp "$db..$($pair[0])" in "$($pair[1]).dat" -f "$($pair[1]).fmt" -q -T -S $env:MSSQL_SERVER @bcpOptions
+        bcp "$db..$($pair[0])" in "$($pair[1]).dat" -f "$($pair[1]).fmt" -q -T -S $server @bcpOptions
     }
-    sqlcmd -S $env:MSSQL_SERVER -E -C -b -d $db -Q "IF NOT EXISTS (SELECT 1 FROM dbo.cd_info) THROW 50000, 'Test fixture missing', 1;"
+    sqlcmd -S $server -E -C -b -d $db -Q "IF NOT EXISTS (SELECT 1 FROM dbo.cd_info) THROW 50000, 'Test data missing', 1; IF NOT EXISTS (SELECT 1 FROM sys.column_encryption_keys WHERE name = N'AEColumnKey') THROW 50001, 'Always Encrypted fixture missing', 1;"
 }
 Pop-Location
-# Windows drops empty variables when the PHPT runner starts a child process.
-# Store the empty credential fields in the disposable test config instead.
-$server = $env:MSSQL_SERVER
+
+# Match the upstream templates without appending bytes after PHP's closing tag.
 foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     $setup = Join-Path "$root/test/functional/$driver" 'MsSetup.inc'
     $content = (Get-Content $setup -Raw).Replace("'TARGET_SERVER'", "'$server'").
         Replace("'TARGET_DATABASE'", "'${driver}_testdb'").
-        Replace("'TARGET_USERNAME'", "''").Replace("'TARGET_PASSWORD'", "''")
-    Set-Content -Path $setup -Value $content
+        Replace("'TARGET_USERNAME'", "'sa'").Replace("'TARGET_PASSWORD'", "'$sqlPassword'")
+    Set-Content -Path $setup -Value $content -NoNewline
 }
-[Environment]::SetEnvironmentVariable('MSSQL_SERVER', $null, 'Process')
-[Environment]::SetEnvironmentVariable('MSSQL_USER', $null, 'Process')
-[Environment]::SetEnvironmentVariable('MSSQL_PASSWORD', $null, 'Process')
+$env:MSSQL_USER = 'sa'
+$env:MSSQL_PASSWORD = $sqlPassword
 $env:MSSQL_DATABASE_NAME = 'pdo_sqlsrv_testdb'
 
 Push-Location test/functional/pdo_sqlsrv
@@ -113,12 +133,12 @@ foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     $env:MSSQL_DATABASE_NAME = "${driver}_testdb"
     Push-Location "test/functional/$driver"
     $PSNativeCommandUseErrorActionPreference = $false
-    & $coverage --sources "$root\buildscripts" --modules "php_$driver.dll" --cover_children --export_type "cobertura:$root\coverage-$driver.xml" -- $php run-tests.php -P *.phpt --no-color --show-diff | Tee-Object "../$driver.log"
+    & $coverage --sources "$root\buildscripts" --modules "php_$driver.dll" --cover_children --export_type "cobertura:$root\coverage-$driver.xml" -- $php run-tests.php *.phpt --no-color --show-diff | Tee-Object "../$driver.log"
     $coverageExit = $LASTEXITCODE
     $PSNativeCommandUseErrorActionPreference = $true
     if ($coverageExit -ne 0 -and $coverageExit -ne 1) { throw "OpenCppCoverage failed ($coverageExit)" }
     if (-not (Test-Path "$root\coverage-$driver.xml")) { throw 'Coverage profile missing' }
-    python "$root\test\tools\retry_failed_tests.py" --log "../$driver.log" -- $php run-tests.php -P --no-color --show-diff
+    python "$root\test\tools\retry_failed_tests.py" --log "../$driver.log" -- $php run-tests.php --no-color --show-diff
     if (Get-ChildItem *.diff) { $failed += $driver }
     Pop-Location
 }
