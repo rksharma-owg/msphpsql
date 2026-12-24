@@ -63,15 +63,21 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
         Start-Sleep -Seconds 5
     }
 }
-# The hosted runner denies LocalDB's mixed-mode registry configuration.
-# Use integrated authentication while preserving all upstream tests.
+# The hosted LocalDB instance already supports mixed authentication.
+# Verify its current mode and configure an ephemeral test login password.
 $server = $env:MSSQL_SERVER
-sqlcmd -S $server -E -C -b -d master -Q "SELECT CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int) AS WindowsAuthenticationOnly;"
+sqlcmd -S $server -E -C -b -d master -Q "IF CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int) <> 0 THROW 50002, 'The runner requires a mixed-authentication LocalDB fixture', 1;"
+$sqlPassword = 'Aa1-' + [guid]::NewGuid().ToString('N')
+Write-Host "::add-mask::$sqlPassword"
+sqlcmd -S $server -E -C -b -d master -Q "ALTER LOGIN sa WITH PASSWORD = N'$sqlPassword'; ALTER LOGIN sa ENABLE;"
+$env:SQLCMDPASSWORD = $sqlPassword
+sqlcmd -S $server -U sa -C -b -l 5 -Q 'SELECT @@VERSION;'
+Remove-Item Env:SQLCMDPASSWORD
 
 # Load the upstream SQL, BCP, and Always Encrypted fixtures.
 Push-Location test/functional/setup
 foreach ($fixture in 'PHPcert.pfx','AEV2Cert.pfx') {
-    Import-PfxCertificate -FilePath (Join-Path (Get-Location) $fixture) -CertStoreLocation Cert:\CurrentUser\My | Out-Null
+    cmd.exe /d /c "certutil -user -p '' -importPFX My $fixture NoRoot"
 }
 foreach ($thumbprint in '237F94738E7F5214D8588006C2269DBC6B370816','FADD52207E002EDDEE832B12E281EA280F2EFBCB') {
     if (-not (Get-Item "Cert:\CurrentUser\My\$thumbprint").HasPrivateKey) {
@@ -101,12 +107,11 @@ foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     $setup = Join-Path "$root/test/functional/$driver" 'MsSetup.inc'
     $content = (Get-Content $setup -Raw).Replace("'TARGET_SERVER'", "'$server'").
         Replace("'TARGET_DATABASE'", "'${driver}_testdb'").
-        Replace("'TARGET_USERNAME'", "''").Replace("'TARGET_PASSWORD'", "''")
+        Replace("'TARGET_USERNAME'", "'sa'").Replace("'TARGET_PASSWORD'", "'$sqlPassword'")
     Set-Content -Path $setup -Value $content -NoNewline
 }
-[Environment]::SetEnvironmentVariable('MSSQL_SERVER', $null, 'Process')
-[Environment]::SetEnvironmentVariable('MSSQL_USER', $null, 'Process')
-[Environment]::SetEnvironmentVariable('MSSQL_PASSWORD', $null, 'Process')
+$env:MSSQL_USER = 'sa'
+$env:MSSQL_PASSWORD = $sqlPassword
 $env:MSSQL_DATABASE_NAME = 'pdo_sqlsrv_testdb'
 
 Push-Location test/functional/pdo_sqlsrv
