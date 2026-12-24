@@ -1,0 +1,35 @@
+name: PDO cursor macOS Intel preflight
+on:
+  push:
+    branches: [ci/pdo-cursor-option-order-065462f6-macos-intel]
+    paths: ['.github/workflows/pdo-cursor-macos-intel.yml', '.github/preflight/**']
+permissions:
+  contents: read
+env:
+  PATCH: 065462f61054bc2d4c953439f9c4875b49683618
+  BASE: 6ae3d85f908c1adeec2e7bd0b8c08872240edea0
+jobs:
+  functional:
+    runs-on: macos-15-intel
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: bash
+        run: .github/preflight/checkout.sh "$PATCH"
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: '8.5'
+          coverage: none
+      - shell: bash
+        run: bash "$RUNNER_TEMP/preflight-control/unix.sh"
+      - if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: results-macos-intel
+          path: |
+            test/functional/*.log
+            coverage*.xml
+          if-no-files-found: warn

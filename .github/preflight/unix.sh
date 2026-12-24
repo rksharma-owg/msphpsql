@@ -27,7 +27,7 @@ if [[ "$RUNNER_OS" == Linux ]]; then
 else
   python3 test/tools/test_macos_ci_setup.py
   export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
-  brew install php@8.5 unixodbc openssl@3 docker colima
+  brew install unixodbc openssl@3 docker colima
   if brew help trust >/dev/null 2>&1; then brew trust --tap microsoft/mssql-release; fi
   brew tap microsoft/mssql-release https://github.com/Microsoft/homebrew-mssql-release
   HOMEBREW_ACCEPT_EULA=Y brew install --ignore-dependencies --without-registration microsoft/mssql-release/msodbcsql18
@@ -37,9 +37,8 @@ else
   if [[ ! -e "$openssl_link" || -L "$openssl_link" ]]; then
     ln -sfn "$(brew --prefix openssl@3)" "$openssl_link"
   fi
-  export PATH="$(brew --prefix php@8.5)/bin:$(brew --prefix mssql-tools18)/bin:$PATH"
+  export PATH="$(brew --prefix mssql-tools18)/bin:$PATH"
   export DOCKER_CONTEXT=colima
-  colima start --cpu 2 --memory 4
   image=mcr.microsoft.com/mssql/server:2022-latest
 fi
 python3 test/tools/test_retry_failed_tests.py
@@ -48,13 +47,6 @@ php -v
 test "$(php -r 'echo PHP_VERSION;')" = "$(php-config --version)"
 test "$(php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')" = 8.5
 odbcinst -q -d -n "$MSSQL_DRIVER_NAME"
-docker run -d --rm --name sqlserver -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -p 127.0.0.1:1433:1433 "$image"
-for attempt in {1..60}; do
-  if sqlcmd -S "$MSSQL_SERVER" -U "$MSSQL_USER" -No -C -b -l 5 -Q 'SELECT @@VERSION'; then break; fi
-  if [[ "$attempt" == 60 ]]; then docker logs sqlserver; exit 1; fi
-  sleep 5
-done
-docker inspect --format '{{.Image}}' sqlserver
 (
   cd source
   bash packagize.sh
@@ -77,6 +69,16 @@ export PHP_INI_SCAN_DIR=":${ini_dir}"
 printf '%s\n'   "extension=$root/source/sqlsrv/modules/sqlsrv.so"   "extension=$root/source/pdo_sqlsrv/modules/pdo_sqlsrv.so"   variables_order=EGPCS zend.exception_ignore_args=1 > "$ini_dir/99-msphpsql.ini"
 php --ri sqlsrv
 php --ri pdo_sqlsrv
+if [[ "$RUNNER_OS" == macOS ]]; then
+  colima start --cpu 2 --memory 4
+fi
+docker run -d --rm --name sqlserver -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -p 127.0.0.1:1433:1433 "$image"
+for attempt in {1..60}; do
+  if sqlcmd -S "$MSSQL_SERVER" -U "$MSSQL_USER" -No -C -b -l 5 -Q 'SELECT @@VERSION'; then break; fi
+  if [[ "$attempt" == 60 ]]; then docker logs sqlserver; exit 1; fi
+  sleep 5
+done
+docker inspect --format '{{.Image}}' sqlserver
 export TEST_PHP_SQL_SERVER="$MSSQL_SERVER" TEST_PHP_SQL_UID="$MSSQL_USER" TEST_PHP_SQL_PWD="$MSSQL_PASSWORD"
 export TZ=Asia/Shanghai LC_ALL=en_US.UTF-8
 for driver in sqlsrv pdo_sqlsrv; do
