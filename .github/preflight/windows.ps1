@@ -63,25 +63,10 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
         Start-Sleep -Seconds 5
     }
 }
-# Match upstream: enable SQL authentication on this disposable LocalDB instance.
-$sqlPassword = 'Aa1-' + [guid]::NewGuid().ToString('N')
-Write-Host "::add-mask::$sqlPassword"
+# The hosted runner denies LocalDB's mixed-mode registry configuration.
+# Use integrated authentication while preserving all upstream tests.
 $server = $env:MSSQL_SERVER
-sqlcmd -S $server -E -C -b -d master -Q "ALTER LOGIN sa WITH PASSWORD = N'$sqlPassword'; ALTER LOGIN sa ENABLE;"
-sqlcmd -S $server -E -C -b -d master -Q "EXEC xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2"
-sqllocaldb stop $instance
-sqllocaldb start $instance
-$env:SQLCMDPASSWORD = $sqlPassword
-for ($attempt = 1; $attempt -le 6; $attempt++) {
-    try {
-        sqlcmd -S $server -U sa -C -b -l 5 -Q 'SELECT @@VERSION;'
-        break
-    } catch {
-        if ($attempt -eq 6) { throw 'SQL authentication could not be verified' }
-        Start-Sleep -Seconds 5
-    }
-}
-Remove-Item Env:SQLCMDPASSWORD
+sqlcmd -S $server -E -C -b -d master -Q "SELECT CAST(SERVERPROPERTY('IsIntegratedSecurityOnly') AS int) AS WindowsAuthenticationOnly;"
 
 # Load the upstream SQL, BCP, and Always Encrypted fixtures.
 Push-Location test/functional/setup
@@ -116,11 +101,12 @@ foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     $setup = Join-Path "$root/test/functional/$driver" 'MsSetup.inc'
     $content = (Get-Content $setup -Raw).Replace("'TARGET_SERVER'", "'$server'").
         Replace("'TARGET_DATABASE'", "'${driver}_testdb'").
-        Replace("'TARGET_USERNAME'", "'sa'").Replace("'TARGET_PASSWORD'", "'$sqlPassword'")
+        Replace("'TARGET_USERNAME'", "''").Replace("'TARGET_PASSWORD'", "''")
     Set-Content -Path $setup -Value $content -NoNewline
 }
-$env:MSSQL_USER = 'sa'
-$env:MSSQL_PASSWORD = $sqlPassword
+[Environment]::SetEnvironmentVariable('MSSQL_SERVER', $null, 'Process')
+[Environment]::SetEnvironmentVariable('MSSQL_USER', $null, 'Process')
+[Environment]::SetEnvironmentVariable('MSSQL_PASSWORD', $null, 'Process')
 $env:MSSQL_DATABASE_NAME = 'pdo_sqlsrv_testdb'
 
 Push-Location test/functional/pdo_sqlsrv
