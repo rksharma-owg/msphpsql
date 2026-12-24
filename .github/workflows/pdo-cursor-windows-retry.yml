@@ -1,4 +1,4 @@
-name: PDO cursor Windows preflight
+name: PDO cursor Windows diagnostic
 on:
   push:
     branches: [ci/pdo-cursor-option-order-065462f6-windows]
