@@ -1,0 +1,31 @@
+name: PDO cursor Windows preflight
+on:
+  push:
+    branches: [ci/pdo-cursor-option-order-065462f6-windows]
+    paths: ['.github/workflows/pdo-cursor-windows-retry.yml', '.github/preflight/**']
+permissions:
+  contents: read
+env:
+  PATCH: 065462f61054bc2d4c953439f9c4875b49683618
+  BASE: 6ae3d85f908c1adeec2e7bd0b8c08872240edea0
+jobs:
+  functional:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: bash
+        run: .github/preflight/checkout.sh "$PATCH"
+      - shell: pwsh
+        run: '& "$env:RUNNER_TEMP/preflight-control/windows.ps1"'
+      - if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: results-windows
+          path: |
+            test/functional/*.log
+            coverage*.xml
+          if-no-files-found: warn

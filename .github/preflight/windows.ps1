@@ -22,12 +22,11 @@ if (-not (Get-OdbcDriver -Platform '64-bit' | Where-Object Name -eq 'ODBC Driver
 Get-OdbcDriver -Name 'ODBC Driver 18 for SQL Server' -Platform '64-bit'
 python test/tools/test_retry_failed_tests.py
 python test/tools/test_phpt_output.py
-$env:MSSQL_SERVER = '(localdb)\MSSQLLocalDB'
+$instance = 'msphpsql_cursor'
+$env:MSSQL_SERVER = "(localdb)\$instance"
 $env:MSSQL_USER = ''
 $env:MSSQL_PASSWORD = ''
 $env:MSSQL_DRIVER_NAME = 'ODBC Driver 18 for SQL Server'
-sqllocaldb start MSSQLLocalDB
-sqlcmd -S $env:MSSQL_SERVER -E -C -b -Q 'SELECT @@VERSION;'
 Push-Location buildscripts
 foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     python -u builddrivers.py "--PHPVER=$version" "--DRIVER=$driver" --ARCH=x64 --THREAD=nts "--SOURCE=$root\source" --TESTING --NO_RENAME
@@ -41,6 +40,23 @@ Copy-Item "$phpDir\php.ini-development" "$phpDir\php.ini"
 Add-Content "$phpDir\php.ini" @("extension_dir=$phpDir\ext", 'extension=php_sqlsrv.dll', 'extension=php_pdo_sqlsrv.dll', 'variables_order=EGPCS', 'zend.exception_ignore_args=1')
 & $php --ri sqlsrv
 & $php --ri pdo_sqlsrv
+# Use an explicit test instance rather than automatic instance creation.
+sqllocaldb versions
+sqllocaldb create $instance
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+    try {
+        sqllocaldb start $instance
+        sqlcmd -S $env:MSSQL_SERVER -E -C -b -l 5 -Q 'SELECT @@VERSION;'
+        break
+    } catch {
+        if ($attempt -eq 3) {
+            $instanceLog = Join-Path $env:LOCALAPPDATA "Microsoft/Microsoft SQL Server Local DB/Instances/$instance/error.log"
+            if (Test-Path $instanceLog) { Get-Content $instanceLog -Tail 40 }
+            throw
+        }
+        Start-Sleep -Seconds 5
+    }
+}
 # LocalDB supports Windows integrated authentication on this runner.
 # Load the same SQL and BCP fixtures as the upstream setup helper.
 Push-Location test/functional/setup
