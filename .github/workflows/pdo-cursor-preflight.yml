@@ -1,0 +1,150 @@
+name: PDO cursor preflight on current dev
+on:
+  push:
+    branches: [ci/pdo-cursor-dev-c1531e70]
+    paths: ['.github/workflows/pdo-cursor-preflight.yml', '.github/preflight/**']
+permissions:
+  contents: read
+env:
+  PATCH: 5fd8e459960b6fd0588ff55eafdcd28f8e10768d
+  BASE: c1531e709496196232dd1e0da4dca1f8b6887806
+jobs:
+  cppcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare upstream Cppcheck on baseline and patch
+        run: |
+          control="$GITHUB_WORKSPACE/.github/preflight"
+          "$control/checkout.sh" "$PATCH"
+          sudo apt-get update
+          sudo apt-get install -y cppcheck
+          cppcheck --version
+          "$RUNNER_TEMP/preflight-control/lint.sh"
+  devskim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out upstream baseline
+        run: .github/preflight/checkout.sh "$BASE"
+      - uses: microsoft/DevSkim-Action@4b5047945a44163b94642a1cecc0d93a3f428cc6
+      - name: Save baseline and check out patch
+        run: |
+          mv devskim-results.sarif "$RUNNER_TEMP/devskim-baseline.sarif"
+          git switch --detach "$PATCH"
+          test "$(git rev-parse HEAD)" = "$PATCH"
+          echo "DevSkim patch: $(git rev-parse HEAD)"
+      - uses: microsoft/DevSkim-Action@4b5047945a44163b94642a1cecc0d93a3f428cc6
+      - name: Compare scanner results
+        run: |
+          cp "$RUNNER_TEMP/devskim-baseline.sarif" ./devskim-baseline.sarif
+          python3 "$RUNNER_TEMP/preflight-control/compare-devskim.py"
+      - if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: devskim-sarif
+          path: devskim-*.sarif
+          if-no-files-found: error
+  codeql:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, c-cpp, python]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .github/preflight/checkout.sh "$PATCH"
+      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066
+        with:
+          upload: never
+          output: codeql-results
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: codeql-${{ matrix.language }}
+          path: codeql-results/*.sarif
+          if-no-files-found: error
+      - name: Verify scanner output
+        run: |
+          jq -e '(.runs | length > 0) and ([.runs[].results[]?] | length == 0)' codeql-results/*.sarif
+  functional:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            platform: linux
+          - runner: macos-15-intel
+            platform: macos
+          - runner: windows-2022
+            platform: windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: bash
+        run: .github/preflight/checkout.sh "$PATCH"
+      - if: runner.os == 'macOS'
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+        with:
+          php-version: '8.5'
+          coverage: none
+      - if: runner.os != 'Windows'
+        shell: bash
+        run: bash "$RUNNER_TEMP/preflight-control/unix.sh"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: '& "$env:RUNNER_TEMP/preflight-control/windows.ps1"'
+      - if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: results-${{ matrix.platform }}
+          path: |
+            test/functional/*.log
+            coverage*.xml
+          if-no-files-found: warn
+  merge-coverage:
+    needs: functional
+    if: always()
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .github/preflight/checkout.sh "$PATCH"
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: results-*
+          path: coverage-input
+      - name: Merge coverage using upstream script
+        run: |
+          mv coverage-input/results-linux coverage-input/coverage-linux
+          mv coverage-input/results-windows coverage-input/coverage-windows
+          find coverage-input/coverage-linux -name coverage.xml -print -quit | grep .
+          find coverage-input/coverage-windows -name 'coverage-*.xml' -print -quit | grep .
+          for d in coverage-input/coverage-linux coverage-input/coverage-windows; do
+            find "$d" -mindepth 2 -name 'coverage*.xml' -exec mv {} "$d" \;
+          done
+          python3 buildscripts/merge_coverage.py "$PWD/coverage-input" "$PWD"
+          test -s coverage.xml
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: merged-coverage
+          path: coverage.xml
+          if-no-files-found: error
