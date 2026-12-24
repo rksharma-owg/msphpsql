@@ -63,7 +63,8 @@ for driver in sqlsrv pdo_sqlsrv; do
   (
     cd "$root/source/$driver"
     phpize
-    ./configure --with-"$driver" "${coverage[@]}"
+    if [[ "$driver" == sqlsrv ]]; then option=--enable-sqlsrv; else option=--with-pdo_sqlsrv; fi
+    ./configure "$option" ${coverage[@]+"${coverage[@]}"}
     make -j4
     cp run-tests.php "$root/test/functional/$driver/"
   )
@@ -98,8 +99,8 @@ for driver in sqlsrv pdo_sqlsrv; do
   export MSSQL_DATABASE_NAME="${driver}_testdb"
   (
     cd "$root/test/functional/$driver"
-    php run-tests.php -P "${php_args[@]}" *.phpt --no-color --show-diff --set-timeout 600 2>&1 | tee "../$driver.log"
-    python3 "$root/test/tools/retry_failed_tests.py" --log "../$driver.log" --       php run-tests.php -P "${php_args[@]}" --no-color --show-diff --set-timeout 600
+    php run-tests.php -P "${php_args[@]}" *.phpt --no-color --show-diff --set-timeout 600 2>&1 | tee "../$driver.log" || exit 1
+    python3 "$root/test/tools/retry_failed_tests.py" --log "../$driver.log" --       php run-tests.php -P "${php_args[@]}" --no-color --show-diff --set-timeout 600 || exit 1
     if find . -name '*.diff' -print -quit | grep -q .; then exit 1; fi
   ) || suite_errors=1
 done
