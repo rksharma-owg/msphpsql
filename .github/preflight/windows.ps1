@@ -23,21 +23,11 @@ Get-OdbcDriver -Name 'ODBC Driver 18 for SQL Server' -Platform '64-bit'
 python test/tools/test_retry_failed_tests.py
 python test/tools/test_phpt_output.py
 $env:MSSQL_SERVER = '(localdb)\MSSQLLocalDB'
-$env:MSSQL_USER = 'sa'
-$env:MSSQL_PASSWORD = "LocalAa9$([guid]::NewGuid().ToString('N'))"
+$env:MSSQL_USER = ''
+$env:MSSQL_PASSWORD = ''
 $env:MSSQL_DRIVER_NAME = 'ODBC Driver 18 for SQL Server'
-Write-Host "::add-mask::$env:MSSQL_PASSWORD"
-sqllocaldb info
 sqllocaldb start MSSQLLocalDB
-sqlcmd -S $env:MSSQL_SERVER -E -C -b -Q "ALTER LOGIN sa WITH PASSWORD = N'$env:MSSQL_PASSWORD'; ALTER LOGIN sa ENABLE;"
-sqlcmd -S $env:MSSQL_SERVER -E -C -b -Q "EXEC xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2;"
-sqllocaldb stop MSSQLLocalDB
-sqllocaldb start MSSQLLocalDB
-$env:SQLCMDPASSWORD = $env:MSSQL_PASSWORD
-sqlcmd -S $env:MSSQL_SERVER -U $env:MSSQL_USER -C -b -Q 'SELECT @@VERSION;'
-$env:TEST_PHP_SQL_SERVER = $env:MSSQL_SERVER
-$env:TEST_PHP_SQL_UID = $env:MSSQL_USER
-$env:TEST_PHP_SQL_PWD = $env:MSSQL_PASSWORD
+sqlcmd -S $env:MSSQL_SERVER -E -C -b -Q 'SELECT @@VERSION;'
 Push-Location buildscripts
 foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     python -u builddrivers.py "--PHPVER=$version" "--DRIVER=$driver" --ARCH=x64 --THREAD=nts "--SOURCE=$root\source" --TESTING --NO_RENAME
@@ -51,15 +41,31 @@ Copy-Item "$phpDir\php.ini-development" "$phpDir\php.ini"
 Add-Content "$phpDir\php.ini" @("extension_dir=$phpDir\ext", 'extension=php_sqlsrv.dll', 'extension=php_pdo_sqlsrv.dll', 'variables_order=EGPCS', 'zend.exception_ignore_args=1')
 & $php --ri sqlsrv
 & $php --ri pdo_sqlsrv
-foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
-    python test/functional/setup/setup_dbs.py -dbname "${driver}_testdb"
-    sqlcmd -S $env:MSSQL_SERVER -U $env:MSSQL_USER -C -b -d "${driver}_testdb" -Q "IF NOT EXISTS (SELECT 1 FROM dbo.cd_info) THROW 50000, 'Test fixture missing', 1;"
+# LocalDB supports Windows integrated authentication on this runner.
+# Load the same SQL and BCP fixtures as the upstream setup helper.
+Push-Location test/functional/setup
+$bcpOptions = @()
+if ((bcp -v | Out-String) -match 'Version:\s*(\d+)' -and [int]$Matches[1] -ge 18) {
+    $bcpOptions = @('-Yo', '-u')
 }
+foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
+    $db = "${driver}_testdb"
+    (Get-Content create_db.sql -Raw).Replace('TEST_DB', $db) |
+        sqlcmd -S $env:MSSQL_SERVER -E -C -b -d master
+    foreach ($fixture in 'test_types.sql','168256.sql','cd_info.sql','tracks.sql') {
+        sqlcmd -S $env:MSSQL_SERVER -E -C -b -I -d $db -i $fixture
+    }
+    foreach ($pair in @(@('cd_info','cd_info'),@('tracks','tracks'),@('test_streamable_types','test_streamable_types'),@('159137','xml'),@('168256','168256'))) {
+        bcp "$db..$($pair[0])" in "$($pair[1]).dat" -f "$($pair[1]).fmt" -q -T -S $env:MSSQL_SERVER @bcpOptions
+    }
+    sqlcmd -S $env:MSSQL_SERVER -E -C -b -d $db -Q "IF NOT EXISTS (SELECT 1 FROM dbo.cd_info) THROW 50000, 'Test fixture missing', 1;"
+}
+Pop-Location
 $env:MSSQL_DATABASE_NAME = 'pdo_sqlsrv_testdb'
 Push-Location test/functional/pdo_sqlsrv
 $env:REPORT_EXIT_STATUS = '1'
 & $php run-tests.php -P --no-color --show-diff pdo_prepare_cursor_option_order.phpt | Tee-Object ../cursor-regression.log
-if (-not (Select-String '^PASS .*pdo_prepare_cursor_option_order\.phpt\]' ../cursor-regression.log)) {
+if (-not (Select-String '(?:^|\r)PASS .*pdo_prepare_cursor_option_order\.phpt\]' ../cursor-regression.log)) {
     throw 'Cursor regression did not execute successfully'
 }
 Remove-Item Env:REPORT_EXIT_STATUS

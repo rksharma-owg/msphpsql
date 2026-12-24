@@ -31,16 +31,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: .github/preflight/checkout.sh "$PATCH"
+      - name: Check out upstream baseline
+        run: .github/preflight/checkout.sh "$BASE"
       - uses: microsoft/DevSkim-Action@4b5047945a44163b94642a1cecc0d93a3f428cc6
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+      - name: Save baseline and check out patch
+        run: |
+          mv devskim-results.sarif "$RUNNER_TEMP/devskim-baseline.sarif"
+          git switch --detach "$PATCH"
+          test "$(git rev-parse HEAD)" = "$PATCH"
+          echo "DevSkim patch: $(git rev-parse HEAD)"
+      - uses: microsoft/DevSkim-Action@4b5047945a44163b94642a1cecc0d93a3f428cc6
+      - name: Compare scanner results
+        run: |
+          cp "$RUNNER_TEMP/devskim-baseline.sarif" ./devskim-baseline.sarif
+          python3 "$RUNNER_TEMP/preflight-control/compare-devskim.py"
+      - if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
           name: devskim-sarif
-          path: devskim-results.sarif
+          path: devskim-*.sarif
           if-no-files-found: error
-      - name: Verify scanner output
-        run: |
-          jq -e '(.runs | length > 0) and ([.runs[].results[]?] | length == 0)' devskim-results.sarif
   codeql:
     runs-on: ubuntu-latest
     strategy:

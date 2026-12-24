@@ -91,7 +91,7 @@ fi
 export MSSQL_DATABASE_NAME=pdo_sqlsrv_testdb
 (
   cd test/functional/pdo_sqlsrv
-  REPORT_EXIT_STATUS=1 php run-tests.php -P "${php_args[@]}" --no-color --show-diff     pdo_prepare_cursor_option_order.phpt | tee ../cursor-regression.log
+  REPORT_EXIT_STATUS=1 php run-tests.php -P "${php_args[@]}" --no-color --show-diff     pdo_prepare_cursor_option_order.phpt | tr '\r' '\n' | tee ../cursor-regression.log
   grep -E '^PASS .*pdo_prepare_cursor_option_order\.phpt\]' ../cursor-regression.log
 )
 suite_errors=0
