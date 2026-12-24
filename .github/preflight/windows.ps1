@@ -19,8 +19,13 @@ Expand-Archive $zip $phpDir
 $env:Path = "$phpDir;$env:Path"
 $php = Join-Path $phpDir 'php.exe'
 & $php -v
-if (-not (Get-OdbcDriver -Name 'ODBC Driver 18 for SQL Server' -Platform '64-bit')) {
-    throw 'The Windows runner must provide ODBC Driver 18 for SQL Server'
+$msi = Join-Path $env:RUNNER_TEMP 'msodbcsql.msi'
+if (-not (Get-OdbcDriver -Platform '64-bit' | Where-Object Name -eq 'ODBC Driver 18 for SQL Server')) {
+    Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2345415' -OutFile $msi
+    $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @(
+        '/i', ('"{0}"' -f $msi), '/quiet', '/norestart', 'IACCEPTMSODBCSQLLICENSETERMS=YES', 'ADDLOCAL=ALL'
+    )
+    if ($install.ExitCode -notin 0,3010) { throw "ODBC install failed ($($install.ExitCode))" }
 }
 Get-OdbcDriver -Name 'ODBC Driver 18 for SQL Server' -Platform '64-bit'
 python test/tools/test_retry_failed_tests.py
