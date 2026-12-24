@@ -24,8 +24,6 @@ python test/tools/test_retry_failed_tests.py
 python test/tools/test_phpt_output.py
 $instance = 'msphpsql_cursor'
 $env:MSSQL_SERVER = "(localdb)\$instance"
-$env:MSSQL_USER = ''
-$env:MSSQL_PASSWORD = ''
 $env:MSSQL_DRIVER_NAME = 'ODBC Driver 18 for SQL Server'
 Push-Location buildscripts
 foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
@@ -77,7 +75,21 @@ foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
     sqlcmd -S $env:MSSQL_SERVER -E -C -b -d $db -Q "IF NOT EXISTS (SELECT 1 FROM dbo.cd_info) THROW 50000, 'Test fixture missing', 1;"
 }
 Pop-Location
+# Windows drops empty variables when the PHPT runner starts a child process.
+# Store the empty credential fields in the disposable test config instead.
+$server = $env:MSSQL_SERVER
+foreach ($driver in 'sqlsrv','pdo_sqlsrv') {
+    $setup = Join-Path "$root/test/functional/$driver" 'MsSetup.inc'
+    $content = (Get-Content $setup -Raw).Replace("'TARGET_SERVER'", "'$server'").
+        Replace("'TARGET_DATABASE'", "'${driver}_testdb'").
+        Replace("'TARGET_USERNAME'", "''").Replace("'TARGET_PASSWORD'", "''")
+    Set-Content -Path $setup -Value $content
+}
+[Environment]::SetEnvironmentVariable('MSSQL_SERVER', $null, 'Process')
+[Environment]::SetEnvironmentVariable('MSSQL_USER', $null, 'Process')
+[Environment]::SetEnvironmentVariable('MSSQL_PASSWORD', $null, 'Process')
 $env:MSSQL_DATABASE_NAME = 'pdo_sqlsrv_testdb'
+
 Push-Location test/functional/pdo_sqlsrv
 $env:REPORT_EXIT_STATUS = '1'
 & $php run-tests.php -P --no-color --show-diff pdo_prepare_cursor_option_order.phpt | Tee-Object ../cursor-regression.log
