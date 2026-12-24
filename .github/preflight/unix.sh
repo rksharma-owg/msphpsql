@@ -69,19 +69,37 @@ for driver in sqlsrv pdo_sqlsrv; do
     cp run-tests.php "$root/test/functional/$driver/"
   )
 done
-php_args=(
-  -d "extension=$root/source/sqlsrv/modules/sqlsrv.so"
-  -d "extension=$root/source/pdo_sqlsrv/modules/pdo_sqlsrv.so"
-  -d variables_order=EGPCS -d zend.exception_ignore_args=1
-)
-php "${php_args[@]}" --ri sqlsrv
-php "${php_args[@]}" --ri pdo_sqlsrv
+# Install the extensions through the scan directory so child PHP processes
+# started by PHPTs receive the same modules as the PHP test runner.
+ini_dir="$RUNNER_TEMP/phpt-ini"
+mkdir -p "$ini_dir"
+export PHP_INI_SCAN_DIR=":${ini_dir}"
+printf '%s\n'   "extension=$root/source/sqlsrv/modules/sqlsrv.so"   "extension=$root/source/pdo_sqlsrv/modules/pdo_sqlsrv.so"   variables_order=EGPCS zend.exception_ignore_args=1 > "$ini_dir/99-msphpsql.ini"
+php --ri sqlsrv
+php --ri pdo_sqlsrv
 export TEST_PHP_SQL_SERVER="$MSSQL_SERVER" TEST_PHP_SQL_UID="$MSSQL_USER" TEST_PHP_SQL_PWD="$MSSQL_PASSWORD"
 export TZ=Asia/Shanghai LC_ALL=en_US.UTF-8
 for driver in sqlsrv pdo_sqlsrv; do
   python3 test/functional/setup/setup_dbs.py -dbname "${driver}_testdb"
   sqlcmd -S "$MSSQL_SERVER" -U "$MSSQL_USER" -No -C -b -d "${driver}_testdb"     -Q "IF NOT EXISTS (SELECT 1 FROM dbo.cd_info) THROW 50000, 'Test fixture missing', 1;"
 done
+# Older SQLSRV helpers read the literals even with MSSQL_* variables present.
+# Populate both local test configs as the upstream Azure job does.
+python3 - <<'PYCODE'
+import os
+from pathlib import Path
+for driver in ("sqlsrv", "pdo_sqlsrv"):
+    path = Path("test/functional") / driver / "MsSetup.inc"
+    content = path.read_text()
+    for target, value in {
+        "TARGET_SERVER": os.environ["MSSQL_SERVER"],
+        "TARGET_USERNAME": os.environ["MSSQL_USER"],
+        "TARGET_PASSWORD": os.environ["MSSQL_PASSWORD"],
+        "TARGET_DATABASE": f"{driver}_testdb",
+    }.items():
+        content = content.replace(f"'{target}'", f"'{value}'")
+    path.write_text(content)
+PYCODE
 if [[ "$RUNNER_OS" == Linux ]]; then
   python3 test/tools/test_access_token_lifetime.py
   python3 test/tools/test_akv_credentials.py --sanitize
@@ -91,7 +109,7 @@ fi
 export MSSQL_DATABASE_NAME=pdo_sqlsrv_testdb
 (
   cd test/functional/pdo_sqlsrv
-  REPORT_EXIT_STATUS=1 php run-tests.php -P "${php_args[@]}" --no-color --show-diff     pdo_prepare_cursor_option_order.phpt | tr '\r' '\n' | tee ../cursor-regression.log
+  REPORT_EXIT_STATUS=1 php run-tests.php -P --no-color --show-diff     pdo_prepare_cursor_option_order.phpt | tr '\r' '\n' | tee ../cursor-regression.log
   grep -E '^PASS .*pdo_prepare_cursor_option_order\.phpt\]' ../cursor-regression.log
 )
 suite_errors=0
@@ -99,8 +117,8 @@ for driver in sqlsrv pdo_sqlsrv; do
   export MSSQL_DATABASE_NAME="${driver}_testdb"
   (
     cd "$root/test/functional/$driver"
-    php run-tests.php -P "${php_args[@]}" *.phpt --no-color --show-diff --set-timeout 600 2>&1 | tee "../$driver.log" || exit 1
-    python3 "$root/test/tools/retry_failed_tests.py" --log "../$driver.log" --       php run-tests.php -P "${php_args[@]}" --no-color --show-diff --set-timeout 600 || exit 1
+    php run-tests.php -P *.phpt --no-color --show-diff --set-timeout 600 2>&1 | tee "../$driver.log" || exit 1
+    python3 "$root/test/tools/retry_failed_tests.py" --log "../$driver.log" --       php run-tests.php -P --no-color --show-diff --set-timeout 600 || exit 1
     if find . -name '*.diff' -print -quit | grep -q .; then exit 1; fi
   ) || suite_errors=1
 done
