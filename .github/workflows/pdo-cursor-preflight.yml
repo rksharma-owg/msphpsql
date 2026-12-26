@@ -1,25 +1,16 @@
-name: PDO cursor #1715 Windows and macOS retry
+name: PDO cursor #1715 standalone Intel macOS retry
 on:
   push:
-    branches: [ci/pdo-cursor-1715-review-3a599034-retry]
+    branches: [ci/pdo-cursor-1715-review-3a599034-macos-only]
     paths: ['.github/workflows/pdo-cursor-preflight.yml', '.github/preflight/**']
 permissions:
   contents: read
-  actions: read
 env:
   PATCH: 3a599034dfa029ed091908f02becd59166569c60
   BASE: c1531e709496196232dd1e0da4dca1f8b6887806
 jobs:
   functional:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15-intel
-            platform: macos
-          - runner: windows-2022
-            platform: windows
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -28,61 +19,17 @@ jobs:
           persist-credentials: false
       - shell: bash
         run: .github/preflight/checkout.sh "$PATCH"
-      - if: runner.os == 'macOS'
-        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a
         with:
           php-version: '8.5'
           coverage: none
-      - if: runner.os != 'Windows'
-        shell: bash
+      - shell: bash
         run: bash "$RUNNER_TEMP/preflight-control/unix.sh"
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: '& "$env:RUNNER_TEMP/preflight-control/windows.ps1"'
       - if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
-          name: results-${{ matrix.platform }}
+          name: results-macos
           path: |
             test/functional/*.log
             coverage*.xml
           if-no-files-found: warn
-  merge-coverage:
-    needs: functional
-    if: always()
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: .github/preflight/checkout.sh "$PATCH"
-      - name: Reuse Linux coverage from the verified original run
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
-        with:
-          name: results-linux
-          path: coverage-input/results-linux
-          github-token: ${{ github.token }}
-          repository: rksharma-owg/msphpsql
-          run-id: 51978395411
-      - name: Download fresh Windows coverage
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
-        with:
-          name: results-windows
-          path: coverage-input/results-windows
-      - name: Merge coverage using upstream script
-        run: |
-          mv coverage-input/results-linux coverage-input/coverage-linux
-          mv coverage-input/results-windows coverage-input/coverage-windows
-          find coverage-input/coverage-linux -name coverage.xml -print -quit | grep .
-          find coverage-input/coverage-windows -name 'coverage-*.xml' -print -quit | grep .
-          for d in coverage-input/coverage-linux coverage-input/coverage-windows; do
-            find "$d" -mindepth 2 -name 'coverage*.xml' -exec mv {} "$d" \;
-          done
-          python3 buildscripts/merge_coverage.py "$PWD/coverage-input" "$PWD"
-          test -s coverage.xml
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
-        with:
-          name: merged-coverage
-          path: coverage.xml
-          if-no-files-found: error
