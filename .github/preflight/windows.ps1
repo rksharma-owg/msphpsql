@@ -119,7 +119,7 @@ $env:REPORT_EXIT_STATUS = '1'
 & $php run-tests.php -P --no-color --show-diff pdo_prepare_cursor_option_order.phpt pdo_prepare_static_cursor_option_order.phpt pdo_prepare_invalid_cursor_option_order.phpt pdo_prepare_invalid_cursor.phpt pdo_prepare_invalid_scrollable_cursor.phpt | Tee-Object ../cursor-regression.log
 if ($LASTEXITCODE -ne 0) { throw 'Focused cursor regression failed' }
 foreach ($cursorTest in 'pdo_prepare_cursor_option_order.phpt', 'pdo_prepare_static_cursor_option_order.phpt', 'pdo_prepare_invalid_cursor_option_order.phpt', 'pdo_prepare_invalid_cursor.phpt', 'pdo_prepare_invalid_scrollable_cursor.phpt') {
-    if (-not (Select-String -Pattern ('(?:^|\r)PASS .*\[' + [regex]::Escape($cursorTest) + '\]') ../cursor-regression.log)) {
+    if (-not (Select-String -Pattern ('(?:^|\r)PASS [^\r\n]*\[(?:[^\]\r\n]*[\\/])?' + [regex]::Escape($cursorTest) + '\]') ../cursor-regression.log)) {
         throw "Cursor regression did not execute successfully: $cursorTest"
     }
 }
