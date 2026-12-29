@@ -6,7 +6,7 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE: e6461391d4cc7eda23f1fda089f8cff88eb453d4
+  CANDIDATE: 882bf54849aee2cca4e890c164ea149a68663c4e
   BASELINE: 9cbaba92b8a47ca0647fbd69022fb3a566e69b96
 
 jobs:
@@ -17,15 +17,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e6461391d4cc7eda23f1fda089f8cff88eb453d4
-          fetch-depth: 3
+          ref: 882bf54849aee2cca4e890c164ea149a68663c4e
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify candidate and merge baseline
         run: |
           printf 'Workflow commit %s\n' "$GITHUB_SHA"
-          git log -1 --format='Candidate %H%nParent %P%nTree %T'
+          git log -1 --format='Candidate %H%nParents %P%nTree %T'
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "$BASELINE"
+          test "$(git merge-base HEAD "$BASELINE")" = "$BASELINE"
+          printf 'Merge baseline %s\n' "$BASELINE"
           uname -m
           python3 --version
           bash --version
@@ -76,16 +77,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e6461391d4cc7eda23f1fda089f8cff88eb453d4
-          fetch-depth: 3
+          ref: 882bf54849aee2cca4e890c164ea149a68663c4e
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify candidate and merge baseline
         shell: powershell
         run: |
-          Write-Host "Workflow commit $env:GITHUB_SHA"
-          git log -1 --format='Candidate %H%nParent %P%nTree %T'
-          if ((git rev-parse HEAD) -ne $env:CANDIDATE -or (git rev-parse 'HEAD^') -ne $env:BASELINE) {
-            throw 'Unexpected commit or parent.'
+          Write-Host "Workflow commit $env:GITHUB_SHA; merge baseline $env:BASELINE"
+          git log -1 --format='Candidate %H%nParents %P%nTree %T'
+          if ((git rev-parse HEAD) -ne $env:CANDIDATE -or (git merge-base HEAD $env:BASELINE) -ne $env:BASELINE) {
+            throw 'Unexpected commit or merge baseline.'
           }
       - name: Run 64-bit upstream Pester checks
         shell: powershell
@@ -119,15 +120,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: e6461391d4cc7eda23f1fda089f8cff88eb453d4
-          fetch-depth: 3
+          ref: 882bf54849aee2cca4e890c164ea149a68663c4e
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify candidate and merge baseline
         run: |
           printf 'Workflow commit %s\n' "$GITHUB_SHA"
-          git log -1 --format='Candidate %H%nParent %P%nTree %T'
+          git log -1 --format='Candidate %H%nParents %P%nTree %T'
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^)" = "$BASELINE"
+          test "$(git merge-base HEAD "$BASELINE")" = "$BASELINE"
+          printf 'Merge baseline %s\n' "$BASELINE"
           git switch --detach "$BASELINE"
       - name: Scan upstream baseline
         uses: microsoft/DevSkim-Action@4b5047945a44163b94642a1cecc0d93a3f428cc6
